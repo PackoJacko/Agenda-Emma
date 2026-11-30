@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mi agenda escolar</title>
+<style>
+:root{font:17px system-ui,sans-serif;color:#26203c;background:#f5f2fc;--ink:#342060;--line:#e3daf5;--accent:#5533a0}
+*{box-sizing:border-box}body{margin:0}header{background:#2c194f;color:white}header>div,main{max-width:960px;margin:auto;padding:1.25rem}header>div{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}nav,.row{display:flex;gap:.55rem;flex-wrap:wrap;align-items:center}button,input,select,textarea{font:inherit}button{min-height:44px;border-radius:12px;padding:.55rem .85rem;border:1px solid var(--line);background:white;color:var(--ink);cursor:pointer}button.primary,nav button[aria-current]{background:var(--accent);color:white;border-color:transparent}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #a35712;outline-offset:2px}h1{font-size:clamp(2rem,6vw,3.2rem);margin:.25rem 0}h2{margin:.2rem 0 .65rem}h3{margin:.2rem 0}p{line-height:1.5}.card,article{background:white;border:1px solid var(--line);border-radius:18px;padding:1rem;margin:.75rem 0;overflow-wrap:anywhere}.focus{background:#e9dffd;border:0;padding:1.3rem}.muted{color:#514664}.chip{display:inline-block;background:#efe8fa;border-radius:100px;padding:.25rem .65rem;font-size:.85rem}.week{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.8rem}.week .card{margin:0}label{display:block;margin:.65rem 0}input:not([type=checkbox]),select,textarea{display:block;width:100%;padding:.55rem;border:1px solid #9585ae;border-radius:8px;background:white;color:inherit}dialog{color:inherit;border:1px solid var(--line);border-radius:18px;width:min(540px,calc(100% - 1.5rem));max-height:90dvh;padding:1.2rem}dialog::backdrop{background:#19102bb0}fieldset{border:1px solid var(--line);border-radius:10px;margin:.7rem 0;padding:.65rem}#clock{font-size:2.6rem;font-variant-numeric:tabular-nums;margin:.2rem 0}summary{cursor:pointer;min-height:44px;padding-top:.5rem}[hidden]{display:none!important}@media(max-width:640px){.week{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><div><strong>Mi agenda escolar</strong><nav aria-label="Menú"><button data-view="today" aria-current="page">Hoy</button><button data-view="week">Mi semana</button><button data-view="help">Ayuda</button></nav></div></header>
+<main id="app"></main>
+<dialog id="editor" aria-labelledby="editorTitle"><form id="entry">
+<h2 id="editorTitle">Añadir a mi agenda</h2>
+<label>Tipo <select name="kind"><option>Deber</option><option>Examen</option><option>Proyecto</option></select></label>
+<label>Asignatura <input name="subject" required maxlength="80"></label>
+<label>Título <input name="title" required maxlength="180"></label>
+<label>Fecha <input type="date" name="date" required></label>
+<label>Primer paso <input name="first" maxlength="180" placeholder="Abrir el cuaderno y leer el ejercicio 3"></label>
+<div id="exam"><p>Reparte los temas por días. Practica sin mirar y vuelve a intentar las preguntas que te costaron.</p><label>Tipo de prueba <input name="format"></label><label><input type="checkbox" name="unknown"> Falta confirmar el temario</label><label>Qué voy a preguntar <input name="question"></label><label>Cuándo lo voy a preguntar <input type="date" name="askDate"></label></div>
+<div id="project"><label>Mi parte, si es en grupo <input name="role"></label></div>
+<div id="planning"><div id="steps"></div><button type="button" id="addStep">Añadir tema o paso</button></div>
+<div class="row" style="margin-top:1rem"><button class="primary">Guardar</button><button type="button" data-close="editor">Cancelar</button><button type="button" id="deleteEntry" hidden>Eliminar</button></div>
+</form></dialog>
+<dialog id="guide" aria-labelledby="guideTitle"><div id="guideBody"></div></dialog>
+<script>
+'use strict';
+const key = 'mi-agenda-escolar-v1';
+const app = document.querySelector('#app');
+const editor = document.querySelector('#editor');
+const form = document.querySelector('#entry');
+const guide = document.querySelector('#guide');
+const steps = document.querySelector('#steps');
+const fields = form.elements;
+const phases = ['Preparar', 'Trabajar', 'Pausa', 'Continuar', 'Cerrar'];
+const weekdayTips = ['Mira los próximos siete días.', 'Adelanta algo que lleve varios días.', 'Comprueba los avisos del colegio.', 'Practica o avanza un proyecto.', 'Revisa qué has entregado.', 'Haz un bloque si lo habías previsto.', 'Mira el lunes y prepara la mochila.'];
+const tutorial = [
+ ['Apunta lo que sabes','Si te dicen que hay examen, apunta la fecha. Puedes marcar «Falta confirmar» y escribir qué vas a preguntar.','exam'],
+ ['Elige un paso pequeño','En Ciencias puedes empezar por cerrar el libro y explicar el ciclo del agua.','step'],
+ ['Vuelve al paso que elegiste','Si pierdes el hilo, mira tu primer paso. Puedes probar con ocho minutos.','timer'],
+ ['Deja preparado mañana','Escribe por dónde seguirás antes de cerrar. El domingo puedes preparar la mochila.','tomorrow']
+];
+let state = {items:[], seen:false, visits:[], reviews:{}, next:null};
+let storageError = false;
+try { Object.assign(state, JSON.parse(localStorage.getItem(key) || '{}')); } catch { storageError = true; }
+let view = 'today', offset = 0, editing = null, guideIndex = 0;
+let phase = 0, workMinutes = 15, seconds = 300, until = 0;
+function save() {
+ try { localStorage.setItem(key, JSON.stringify(state)); }
+ catch { storageError = true; }
+}
+function dateKey(date = new Date()) {
+ return [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
+}
+function shift(value, days) {
+ const date = new Date(value + 'T12:00:00');
+ date.setDate(date.getDate()+days);
+ return dateKey(date);
+}
+function pretty(value, options = {day:'numeric',month:'long'}) {
+ return new Intl.DateTimeFormat('es', options).format(new Date(value+'T12:00:00'));
+}
+function weekStart(value) {
+ return shift(value, -((new Date(value+'T12:00:00').getDay()+6)%7));
+}
+function escapeHTML(value = '') {
+ return String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
+}
+function button(label, action, id = '', css = '') {
+ return '<button type="button" class="'+css+'" data-action="'+action+'" data-id="'+id+'">'+label+'</button>';
+}
+function records() {
+ return state.items.flatMap(item => [
+  {...item, item, label:item.title},
+  ...item.steps.filter(step => !item.done || step.done).map(step => ({...step, item, label:step.text})),
+  ...(item.kind === 'Examen' && item.unknown && item.askDate && !item.done ?
+   [{id:item.id, date:item.askDate, item, label:'Confirmar temario', question:true}] : [])
+ ]);
+}
+function recordCard(record) {
+ const {item} = record;
+ const done = record.done;
+ return '<article><span class="chip">'+item.kind+' · '+escapeHTML(item.subject)+'</span><h3>'+escapeHTML(record.label)+'</h3>'+
+  '<p class="muted">'+pretty(record.date)+(done ? ' · Hecho' : record.date < dateKey() ? ' · Pendiente desde ese día' : '')+'</p>'+
+  (record.id === item.id && item.first && !record.question ? '<p>'+escapeHTML(item.first)+'</p>' : '')+
+  (item.kind === 'Examen' && !done && item.date >= dateKey() && item.date <= shift(dateKey(),2) ? '<p>Confirma qué entra y prueba unas preguntas para elegir por dónde empezar.</p>' : '')+
+  (item.kind === 'Examen' && item.unknown ? '<p>Falta confirmar el temario'+(item.question ? ' · '+escapeHTML(item.question) : '')+'</p>' : '')+
+  '<div class="row">'+button('Editar','edit',item.id)+(record.question ? '' : button(done?'Volver a pendiente':'Marcar hecho','toggle',record.id))+'</div></article>';
+}
+function timerMarkup() {
+ return '<section class="card"><h2>Mi rutina</h2><p id="phase"></p><p id="clock" role="timer"></p><p id="timerStatus" role="status"></p><div class="row">'+button('Iniciar','timer','','primary')+button('Saltar bloque','skip')+button('Reiniciar','reset')+'</div><label>Primer bloque de trabajo <select id="minutes"><option>15</option><option>10</option><option>8</option></select></label></section>';
+}
+function todayHTML() {
+ const today = dateKey();
+ const pending = records().filter(record => !record.done).sort((a,b) => a.date.localeCompare(b.date));
+ const candidate = pending.find(record => record.date <= today) || pending[0];
+ const suggested = candidate && (candidate.question ? candidate.item.question || candidate.label : candidate.id === candidate.item.id ? candidate.item.first || candidate.label : candidate.label);
+ const first = state.next?.date <= today ? state.next.text : suggested;
+ const due = pending.filter(record => record.date <= today);
+ const soon = pending.filter(record => record.date > today && record.date <= shift(today,7));
+ const done = records().filter(record => record.done && record.doneDate === today);
+ return '<p class="muted">'+pretty(today,{weekday:'long',day:'numeric',month:'long'})+'</p><h1>Hoy</h1><section class="card focus"><h2>Mi primer paso</h2><p>'+escapeHTML(first || 'Abre tu agenda y apunta lo que tienes pendiente.')+'</p><div class="row">'+button(first?'Empezar':'Añadir a mi agenda',first?'start':'add','','primary')+(first?button('Añadir a mi agenda','add'):'')+'</div></section>'+
+  '<h2>Pendiente para hoy</h2>'+(due.map(recordCard).join('') || '<p>No tienes tareas pendientes para hoy.</p>')+
+  (soon.length ? '<h2>En los próximos siete días</h2>'+soon.map(recordCard).join('') : '')+
+  (done.length ? '<details><summary>Hecho hoy</summary>'+done.map(recordCard).join('')+'</details>' : '')+
+  timerMarkup()+'<section class="card" id="closing"><h2>Antes de cerrar</h2><form id="nextForm"><label>¿Por dónde sigo mañana? <input name="next" value="'+escapeHTML(state.next?.text)+'" maxlength="180"></label><button>Guardar para mañana</button><span id="nextStatus" role="status"></span></form></section>';
+}
+function weekHTML() {
+ const monday = shift(weekStart(dateKey()),offset*7);
+ const list = records();
+ return '<h1>Mi semana</h1><p>'+pretty(monday)+' al '+pretty(shift(monday,6))+'</p><div class="row">'+button('Semana anterior','previous')+button('Esta semana','current')+button('Semana siguiente','next')+button('Añadir a mi agenda','add','','primary')+'</div><p><label><input type="checkbox" id="tips" '+(state.tips!==false?'checked':'')+'> Mostrar ideas para cada día</label></p><div class="week">'+weekdayTips.map((tip,index)=>{
+  const date = shift(monday,index);
+  return '<section class="card"><h2>'+pretty(date,{weekday:'long',day:'numeric'})+'</h2>'+(state.tips!==false?'<p class="muted">'+tip+'</p>':'')+(list.filter(record=>record.date===date).map(recordCard).join('')||'<p>Sin tareas previstas.</p>')+'</section>';
+ }).join('')+'</div><section class="card"><h2>Revisión semanal</h2><p>Días que abriste la agenda esta semana: '+state.visits.filter(day=>day>=monday&&day<=shift(monday,6)).length+'</p><form id="reviewForm" data-week="'+monday+'">'+['¿Qué entregué a tiempo?','¿Qué examen pude empezar con margen?','¿Qué quiero ajustar la próxima semana?'].map((question,index)=>'<label>'+question+'<textarea name="answer">'+escapeHTML(state.reviews[monday]?.[index])+'</textarea></label>').join('')+'<button>Guardar revisión</button> <span id="reviewStatus" role="status"></span></form></section>';
+}
+function render() {
+ document.querySelectorAll('[data-view]').forEach(node => {
+  if(node.dataset.view===view) node.setAttribute('aria-current','page');
+  else node.removeAttribute('aria-current');
+ });
+ const warning = storageError ? '<p role="alert">El navegador no ha podido guardar la agenda. Los cambios pueden perderse al cerrar.</p>' : '';
+ app.innerHTML = warning + (view==='today'?todayHTML():view==='week'?weekHTML():'<h1>Ayuda</h1><section class="card"><h2>Aprende a usar tu agenda</h2>'+button('Abrir tutorial','guide','','primary')+'<p>Tus datos se guardan en este navegador y dispositivo. Si borras sus datos, se borrará la agenda.</p><p>Durante la primera semana puedes revisar la agenda con un adulto. La segunda, prueba a revisarla tú y enseñar lo que dejaste preparado.</p></section>');
+ paintTimer();
+}
+function stepRow(step = {}) {
+ const row = document.createElement('fieldset');
+ row.dataset.step = step.id || newId();
+ row.innerHTML = '<label>Tema o paso <input name="stepText" value="'+escapeHTML(step.text)+'"></label><label>Día para hacerlo <input type="date" name="stepDate" value="'+escapeHTML(step.date)+'"></label><label><input type="checkbox" name="stepDone" '+(step.done?'checked':'')+'> Hecho</label><button type="button">Quitar paso</button>';
+ row.querySelector('button').onclick = () => row.remove();
+ steps.append(row);
+}
+function newId() { return globalThis.crypto?.randomUUID?.() || Date.now().toString(36)+Math.random().toString(36).slice(2); }
+function editorFields() {
+ const kind = fields.kind.value;
+ document.querySelector('#exam').hidden = kind!=='Examen';
+ document.querySelector('#project').hidden = kind!=='Proyecto';
+ document.querySelector('#planning').hidden = kind==='Deber';
+ if(kind==='Proyecto' && !steps.children.length) ['Leer las instrucciones','Reunir materiales y hacer un boceto','Elaborar el trabajo','Revisar antes de entregar'].forEach(text=>stepRow({text}));
+}
+function openEditor(item) {
+ editing = item || null;
+ form.reset();
+ steps.replaceChildren();
+ for(const name of ['kind','subject','title','date','first','format','question','askDate','role']) fields[name].value = item?.[name] || (name==='date'?dateKey():name==='kind'?'Deber':'');
+ fields.unknown.checked = Boolean(item?.unknown);
+ item?.steps.forEach(stepRow);
+ document.querySelector('#deleteEntry').hidden = !item;
+ document.querySelector('#editorTitle').textContent = item ? 'Editar en mi agenda' : 'Añadir a mi agenda';
+ editorFields();
+ editor.showModal();
+}
+function paintTimer() {
+ const clock = document.querySelector('#clock');
+ if(!clock) return;
+ clock.textContent = String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
+ document.querySelector('#phase').textContent = phases[phase] || 'Rutina terminada';
+ document.querySelector('#timerStatus').textContent = phase===phases.length?'Deja escrito tu primer paso de mañana.':'';
+ document.querySelector('#minutes').value = workMinutes;
+ const toggle = document.querySelector('[data-action="timer"]');
+ toggle.textContent = until?'Pausar':'Iniciar';
+ toggle.disabled = phase===phases.length;
+ document.querySelector('[data-action="skip"]').disabled = toggle.disabled;
+}
+function setPhase(value) {
+ phase = Math.min(value,phases.length);
+ until = 0;
+ seconds = ([5,workMinutes,5,15,5][phase] || 0)*60;
+ paintTimer();
+}
+setInterval(()=>{
+ if(!until) return;
+ const remaining = Math.max(0,Math.ceil((until-Date.now())/1000));
+ if(remaining===0) setPhase(phase+1);
+ else if(remaining!==seconds) {seconds=remaining;paintTimer();}
+},250);
+function showGuide() {
+ const [title,body,action] = tutorial[guideIndex];
+ guide.querySelector('#guideBody').innerHTML = '<p class="muted">'+(guideIndex+1)+' de '+tutorial.length+'</p><h2 id="guideTitle">'+title+'</h2><p>'+body+'</p><p id="demo" role="status"></p><div class="row">'+button('Probar ahora','demo',action,'primary')+button(guideIndex===3?'Terminar':'Siguiente','guideNext')+button('Saltar','guideClose')+'</div>';
+ if(!guide.open) guide.showModal();
+}
+guide.addEventListener('close',()=>{state.seen=true;save();});
+fields.kind.addEventListener('change',editorFields);
+document.querySelector('#addStep').onclick = () => {stepRow();steps.lastElementChild.querySelector('input').focus();};
+document.querySelector('#deleteEntry').onclick = () => {
+ if(!editing || !confirm('¿Eliminar esta entrada y sus pasos?')) return;
+ state.items = state.items.filter(item=>item.id!==editing.id);
+ save(); editor.close(); render();
+};
+form.addEventListener('submit',event=>{
+ event.preventDefault();
+ for (const name of ['subject','title']) {
+  if(!fields[name].value.trim()) {fields[name].value='';fields[name].reportValidity();return;}
+ }
+ const values = {};
+ for(const name of ['kind','subject','title','date','first','format','question','askDate','role']) values[name]=fields[name].value.trim();
+ values.unknown = values.kind==='Examen' && fields.unknown.checked;
+ values.steps = values.kind==='Deber'?[]:Array.from(steps.children).map(row=>{
+  const old = editing?.steps.find(step=>step.id===row.dataset.step);
+  const done = row.querySelector('[name=stepDone]').checked;
+  return {id:row.dataset.step,text:row.querySelector('[name=stepText]').value.trim(),date:row.querySelector('[name=stepDate]').value || values.date,done,doneDate:done?(old?.doneDate||dateKey()):null};
+ }).filter(step=>step.text);
+ if(editing) Object.assign(editing,values);
+ else state.items.push({...values,id:newId(),done:false});
+ save();editor.close();render();
+});
+document.addEventListener('submit',event=>{
+ if(event.target===form) return;
+ event.preventDefault();
+ if(event.target.id==='nextForm') {
+  const value = new FormData(event.target).get('next').trim();
+  state.next = value ? {text:value,date:shift(dateKey(),1)} : null;
+  save();
+  document.querySelector('#nextStatus').textContent = storageError?' No se pudo guardar.':' Guardado.';
+ }
+ if(event.target.id==='reviewForm') {
+  state.reviews[event.target.dataset.week] = new FormData(event.target).getAll('answer');
+  save();
+  document.querySelector('#reviewStatus').textContent = storageError?'No se pudo guardar.':'Revisión guardada.';
+ }
+});
+document.addEventListener('change',event=>{
+ if(event.target.id==='minutes') {workMinutes=Number(event.target.value);if(phase===1)setPhase(1);}
+ if(event.target.id==='tips') {state.tips=event.target.checked;save();render();document.querySelector('#tips').focus();}
+});
+document.addEventListener('click',event=>{
+ const node = event.target.closest('button');
+ if(!node) return;
+ if(node.dataset.view) {view=node.dataset.view;render();return;}
+ if(node.dataset.close) {document.getElementById(node.dataset.close).close();return;}
+ const {action,id} = node.dataset;
+ switch(action) {
+  case 'add': openEditor(); break;
+  case 'edit': openEditor(state.items.find(item=>item.id===id)); break;
+  case 'toggle': {
+   const item = state.items.find(item=>item.id===id) || state.items.flatMap(item=>item.steps).find(step=>step.id===id);
+   if(item){item.done=!item.done;item.doneDate=item.done?dateKey():null;save();render();}
+   break;
+  }
+  case 'previous': offset--;render();break;
+  case 'next': offset++;render();break;
+  case 'current': offset=0;render();break;
+  case 'start': document.querySelector('[data-action="timer"]').scrollIntoView({block:'center'});document.querySelector('[data-action="timer"]').focus();break;
+  case 'timer': until=until?0:Date.now()+seconds*1000;paintTimer();break;
+  case 'skip': setPhase(phase+1);break;
+  case 'reset': setPhase(0);break;
+  case 'guide': guideIndex=0;showGuide();break;
+  case 'guideNext': if(guideIndex<3){guideIndex++;showGuide();}else guide.close();break;
+  case 'guideClose': guide.close();break;
+  case 'demo': {
+   const demo = guide.querySelector('#demo');
+   if(id==='exam') demo.innerHTML='<label><input type="checkbox"> Falta confirmar Ciencias</label>';
+   if(id==='step') demo.innerHTML='<label>Mi primer paso de prueba <input value="Explicar el ciclo del agua"></label>';
+   if(id==='timer') demo.textContent='En Hoy puedes elegir 8 minutos para el primer bloque de trabajo y pulsar Iniciar.';
+   if(id==='tomorrow') demo.innerHTML='<label>¿Por dónde sigo mañana? <input placeholder="Revisar el ejercicio 3"></label>';
+   demo.querySelector('input')?.focus();
+   break;
+  }
+ }
+});
+if(!state.visits.includes(dateKey())) {state.visits.push(dateKey());save();}
+render();
+if(!state.seen) showGuide();
+</script>
+</body>
+</html>
