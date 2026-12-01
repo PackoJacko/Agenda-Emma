@@ -172,7 +172,46 @@ function recordCard(record) {
   (record.id === item.id && item.first && !record.question ? '<p>'+escapeHTML(item.first)+'</p>' : '')+
   (item.kind === 'Examen' && !done && item.date >= dateKey() && item.date <= shift(dateKey(),2) ? '<p>Confirma qué entra y prueba unas preguntas para elegir por dónde empezar.</p>' : '')+
   (item.kind === 'Examen' && item.unknown ? '<p>Falta confirmar el temario'+(item.question ? ' · '+escapeHTML(item.question) : '')+'</p>' : '')+
-  '<div class="row">'+button('Editar','edit',item.id)+(record.question ? '' : button(done?'Volver a pendiente':'Marcar hecho','toggle',record.id))+'</div></article>';
+  '<div class="row">'+button('Editar','edit',item.id)+(record.id === item.id && !record.question ? button('Añadir al Calendario','calendar',item.id) : '')+(record.question ? '' : button(done?'Volver a pendiente':'Marcar hecho','toggle',record.id))+'</div></article>';
+}
+function calendarEvent(item, now = new Date()) {
+ const escapeText = value => String(value).replace(/\\/g, '\\\\').replace(/\r\n|\r|\n/g, '\\n').replace(/[,;]/g, character => '\\' + character);
+ const encoder = new TextEncoder();
+ const fold = line => {
+  let result = '', bytes = 0;
+  for (const character of line) {
+   const size = encoder.encode(character).length;
+   if (bytes + size > 75) { result += '\r\n '; bytes = 1; }
+   result += character;
+   bytes += size;
+  }
+  return result;
+ };
+ return [
+  'BEGIN:VCALENDAR',
+  'VERSION:2.0',
+  'PRODID:-//Mi agenda escolar//Calendario//ES',
+  'BEGIN:VEVENT',
+  'UID:'+item.id+'@mi-agenda-escolar',
+  'DTSTAMP:'+now.toISOString().replace(/[-:]|\.\d{3}/g, ''),
+  'DTSTART;VALUE=DATE:'+item.date.replace(/-/g, ''),
+  'DTEND;VALUE=DATE:'+shift(item.date, 1).replace(/-/g, ''),
+  'SUMMARY:'+escapeText(item.kind+' · '+item.subject+' — '+item.title),
+  'END:VEVENT',
+  'END:VCALENDAR',
+  ''
+ ].map(fold).join('\r\n');
+}
+function downloadCalendarEvent(item) {
+ const file = new Blob([calendarEvent(item)], {type:'text/calendar;charset=utf-8'});
+ const url = URL.createObjectURL(file);
+ const link = document.createElement('a');
+ link.href = url;
+ link.download = 'agenda-escolar-'+item.date+'.ics';
+ document.body.append(link);
+ link.click();
+ link.remove();
+ setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 function timerMarkup() {
  return '<section class="card"><h2>Mi rutina</h2><p id="phase"></p><p id="clock" role="timer"></p><p id="timerStatus" role="status"></p><div class="row">'+button('Iniciar','timer','','primary')+button('Saltar bloque','skip')+button('Reiniciar','reset')+'</div><label>Primer bloque de trabajo <select id="minutes"><option>15</option><option>10</option><option>8</option></select></label></section>';
@@ -206,7 +245,7 @@ function render() {
   else node.removeAttribute('aria-current');
  });
  const warning = storageError ? '<p role="alert">El navegador no ha podido guardar la agenda. Los cambios pueden perderse al cerrar.</p>' : '';
- app.innerHTML = warning + (view==='today'?todayHTML():view==='week'?weekHTML():'<h1>Ayuda</h1><section class="card"><h2>Aprende a usar tu agenda</h2>'+button('Abrir tutorial','guide','','primary')+'<p>Tus datos se guardan en este navegador y dispositivo. Si borras sus datos, se borrará la agenda.</p><p>Durante la primera semana puedes revisar la agenda con un adulto. La segunda, prueba a revisarla tú y enseñar lo que dejaste preparado.</p></section>');
+ app.innerHTML = warning + (view==='today'?todayHTML():view==='week'?weekHTML():'<h1>Ayuda</h1><section class="card"><h2>Aprende a usar tu agenda</h2>'+button('Abrir tutorial','guide','','primary')+'<p>Para llevar una fecha a Calendario de Apple, pulsa «Añadir al Calendario» en el deber, examen o proyecto y abre el archivo descargado. Se importa como evento de día completo. Si cambias la fecha en la agenda, actualízala también en Calendario.</p><p>Tus datos se guardan en este navegador y dispositivo. Si borras sus datos, se borrará la agenda.</p><p>Durante la primera semana puedes revisar la agenda con un adulto. La segunda, prueba a revisarla tú y enseñar lo que dejaste preparado.</p></section>');
  paintTimer();
 }
 function stepRow(step = {}) {
@@ -317,6 +356,11 @@ document.addEventListener('click',event=>{
  const {action,id} = node.dataset;
  switch(action) {
   case 'add': openEditor(); break;
+  case 'calendar': {
+   const item = state.items.find(entry => entry.id === id);
+   if (item) downloadCalendarEvent(item);
+   break;
+  }
   case 'edit': openEditor(state.items.find(item=>item.id===id)); break;
   case 'toggle': {
    const item = state.items.find(item=>item.id===id) || state.items.flatMap(item=>item.steps).find(step=>step.id===id);
