@@ -7,6 +7,91 @@
 <style>
 :root{font:17px system-ui,sans-serif;color:#26203c;background:#f5f2fc;--ink:#342060;--line:#e3daf5;--accent:#5533a0}
 *{box-sizing:border-box}body{margin:0}header{background:#2c194f;color:white}header>div,main{max-width:960px;margin:auto;padding:1.25rem}header>div{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}nav,.row{display:flex;gap:.55rem;flex-wrap:wrap;align-items:center}button,input,select,textarea{font:inherit}button{min-height:44px;border-radius:12px;padding:.55rem .85rem;border:1px solid var(--line);background:white;color:var(--ink);cursor:pointer}button.primary,nav button[aria-current]{background:var(--accent);color:white;border-color:transparent}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #a35712;outline-offset:2px}h1{font-size:clamp(2rem,6vw,3.2rem);margin:.25rem 0}h2{margin:.2rem 0 .65rem}h3{margin:.2rem 0}p{line-height:1.5}.card,article{background:white;border:1px solid var(--line);border-radius:18px;padding:1rem;margin:.75rem 0;overflow-wrap:anywhere}.focus{background:#e9dffd;border:0;padding:1.3rem}.muted{color:#514664}.chip{display:inline-block;background:#efe8fa;border-radius:100px;padding:.25rem .65rem;font-size:.85rem}.week{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.8rem}.week .card{margin:0}label{display:block;margin:.65rem 0}input:not([type=checkbox]),select,textarea{display:block;width:100%;padding:.55rem;border:1px solid #9585ae;border-radius:8px;background:white;color:inherit}dialog{color:inherit;border:1px solid var(--line);border-radius:18px;width:min(540px,calc(100% - 1.5rem));max-height:90dvh;padding:1.2rem}dialog::backdrop{background:#19102bb0}fieldset{border:1px solid var(--line);border-radius:10px;margin:.7rem 0;padding:.65rem}#clock{font-size:2.6rem;font-variant-numeric:tabular-nums;margin:.2rem 0}summary{cursor:pointer;min-height:44px;padding-top:.5rem}[hidden]{display:none!important}@media(max-width:640px){.week{grid-template-columns:1fr}}
+
+/* Cuaderno de la isla */
+:root {
+  font-family: ui-rounded, "Avenir Next", system-ui, sans-serif;
+  color: #2e422e;
+  background: #edf2db;
+  --ink: #28412c;
+  --accent: #34664e;
+  --line: #d3ddbb;
+}
+body { background-image: radial-gradient(#4257381b 1px, transparent 1px); background-size: 15px 15px; }
+header { background: #f9f4d9; color: var(--ink); border-bottom: 2px solid #d6dfb9; }
+header strong { display: flex; align-items: center; gap: .65rem; font-size: 1.15rem; }
+header strong::before {
+  content: ""; display: block; width: 23px; height: 23px; background: #639663;
+  border-radius: 85% 12% 85% 15%; transform: rotate(12deg);
+  box-shadow: inset 0 -4px 0 #406f48;
+}
+main { padding-bottom: 3rem; }
+h1, h2, h3 { letter-spacing: -.025em; }
+h1 { margin-bottom: .85rem; }
+button { border-radius: 999px; background: #fffdf1; font-weight: 650; }
+button:hover:not(:disabled) { box-shadow: inset 0 0 0 2px #43694250; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline-color: #916023; }
+.card, article, dialog { background: #fffdf0; border-radius: 22px; }
+.card { box-shadow: 0 3px 0 #b6c79855; }
+article { border-radius: 16px; }
+.muted { color: #52624b; }
+.chip { background: #e2edca; color: #385235; font-weight: 650; }
+.focus {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 34%);
+  align-items: center; gap: 1.1rem; padding: 1.35rem;
+  background: #fff3cc; border: 1px solid #e4d6a5;
+}
+.focus .row { margin-top: 1rem; }
+.island {
+  height: 136px; position: relative; overflow: hidden; border-radius: 17px;
+  background: linear-gradient(#c0e8df 0 65%, #87c8bd 65%);
+}
+.island::before {
+  content: ""; position: absolute; width: 125%; height: 111px;
+  left: -13%; top: 79px; border-radius: 52% 52% 0 0;
+  background: #a7c77f; border-top: 7px solid #c5d98f;
+  transform: rotate(-7deg);
+}
+.island-cloud {
+  position: absolute; left: 11%; top: 27px; width: 52px; height: 12px;
+  border-radius: 40px; background: #fff8df;
+  box-shadow: 12px -8px 0 -1px #fff8df, 130px -8px 0 -2px #fff8df;
+}
+.island-house {
+  position: absolute; left: 37%; bottom: 20px; width: 58px; height: 42px;
+  border-radius: 4px; background: #ffe6aa; box-shadow: 0 3px #789653;
+}
+.island-house::before {
+  content: ""; position: absolute; left: -9px; top: -25px; width: 76px; height: 32px;
+  background: #bd7353; clip-path: polygon(50% 0, 100% 83%, 95% 100%, 5% 100%, 0 83%);
+}
+.island-house::after {
+  content: ""; position: absolute; left: 25px; bottom: 0; width: 17px; height: 24px;
+  border-radius: 9px 9px 0 0; background: #875639; box-shadow: -16px -9px 0 -4px #75aeb0;
+}
+.island-tree {
+  position: absolute; left: 73%; bottom: 24px; width: 9px; height: 32px;
+  background: #8d6241; border-radius: 5px;
+}
+.island-tree::before {
+  content: ""; position: absolute; left: -19px; top: -26px; width: 46px; height: 43px;
+  border-radius: 49% 53% 44% 49%;
+  background: radial-gradient(circle at 30% 55%, #f6bc77 0 3px, transparent 4px),
+    radial-gradient(circle at 70% 40%, #f6bc77 0 3px, transparent 4px), #67985d;
+}
+dialog { border: 2px solid #b5c89c; }
+dialog::backdrop { background: #223b32b0; }
+#guide { border-top: 8px solid #75a765; }
+#guideBody > .muted { display: inline-block; margin: 0 0 .6rem; padding: .2rem .7rem; border-radius: 99px; background: #e2edca; }
+@media (max-width: 560px) {
+  header > div { gap: .65rem; }
+  .focus { grid-template-columns: 1fr; gap: .85rem; }
+  .island { height: 90px; }
+  .island::before { top: 51px; }
+  .island-house { bottom: 9px; transform: scale(.8); transform-origin: bottom; }
+  .island-tree { bottom: 11px; transform: scale(.8); transform-origin: bottom; }
+  .island-cloud { top: 16px; }
+}
 </style>
 </head>
 <body>
@@ -101,7 +186,7 @@ function todayHTML() {
  const due = pending.filter(record => record.date <= today);
  const soon = pending.filter(record => record.date > today && record.date <= shift(today,7));
  const done = records().filter(record => record.done && record.doneDate === today);
- return '<p class="muted">'+pretty(today,{weekday:'long',day:'numeric',month:'long'})+'</p><h1>Hoy</h1><section class="card focus"><h2>Mi primer paso</h2><p>'+escapeHTML(first || 'Abre tu agenda y apunta lo que tienes pendiente.')+'</p><div class="row">'+button(first?'Empezar':'Añadir a mi agenda',first?'start':'add','','primary')+(first?button('Añadir a mi agenda','add'):'')+'</div></section>'+
+ return '<p class="muted">'+pretty(today,{weekday:'long',day:'numeric',month:'long'})+'</p><h1>Hoy</h1><section class="card focus"><div><h2>Mi primer paso</h2><p>'+escapeHTML(first || 'Abre tu agenda y apunta lo que tienes pendiente.')+'</p><div class="row">'+button(first?'Empezar':'Añadir a mi agenda',first?'start':'add','','primary')+(first?button('Añadir a mi agenda','add'):'')+'</div></div><div class="island" aria-hidden="true"><span class="island-cloud"></span><span class="island-house"></span><span class="island-tree"></span></div></section>'+
   '<h2>Pendiente para hoy</h2>'+(due.map(recordCard).join('') || '<p>No tienes tareas pendientes para hoy.</p>')+
   (soon.length ? '<h2>En los próximos siete días</h2>'+soon.map(recordCard).join('') : '')+
   (done.length ? '<details><summary>Hecho hoy</summary>'+done.map(recordCard).join('')+'</details>' : '')+
