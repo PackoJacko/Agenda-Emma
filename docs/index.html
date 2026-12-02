@@ -95,7 +95,7 @@ dialog::backdrop { background: #223b32b0; }
 </style>
 </head>
 <body>
-<header><div><strong>Mi agenda escolar</strong><nav aria-label="Menú"><button data-view="today" aria-current="page">Hoy</button><button data-view="week">Mi semana</button><button data-view="help">Ayuda</button></nav></div></header>
+<header><div><strong>Mi agenda escolar</strong><nav aria-label="Menú"><button data-view="today" aria-current="page">Hoy</button><button data-view="week">Mi semana</button><button data-view="help">Ayuda</button><button type="button" id="syncButton">Conectar agenda</button></nav></div></header>
 <main id="app"></main>
 <dialog id="editor" aria-labelledby="editorTitle"><form id="entry">
 <h2 id="editorTitle">Añadir a mi agenda</h2>
@@ -110,6 +110,21 @@ dialog::backdrop { background: #223b32b0; }
 <div class="row" style="margin-top:1rem"><button class="primary">Guardar</button><button type="button" data-close="editor">Cancelar</button><button type="button" id="deleteEntry" hidden>Eliminar</button></div>
 </form></dialog>
 <dialog id="guide" aria-labelledby="guideTitle"><div id="guideBody"></div></dialog>
+<dialog id="syncDialog" aria-labelledby="syncTitle">
+<h2 id="syncTitle">Sincronizar mi agenda</h2>
+<p id="syncStatus" role="status"></p>
+<form id="syncForm">
+<p>Usa la misma cuenta en todos tus dispositivos.</p>
+<label>Correo <input name="email" type="email" autocomplete="email" required></label>
+<label>Contraseña <input name="password" type="password" autocomplete="current-password" minlength="8" required></label>
+<div class="row"><button class="primary" value="login">Entrar</button><button value="signup">Crear cuenta</button></div>
+</form>
+<div id="syncAccount" hidden>
+<p id="accountEmail"></p>
+<div class="row"><button type="button" class="primary" id="importLocal">Importar entradas de este navegador</button><button type="button" id="syncNow">Sincronizar ahora</button><button type="button" id="disconnectAgenda">Cerrar sesión</button></div>
+</div>
+<p><button type="button" data-close="syncDialog">Cerrar</button></p>
+</dialog>
 <script>
 'use strict';
 const key = 'mi-agenda-escolar-v1';
@@ -132,7 +147,229 @@ let storageError = false;
 try { Object.assign(state, JSON.parse(localStorage.getItem(key) || '{}')); } catch { storageError = true; }
 let view = 'today', offset = 0, editing = null, guideIndex = 0;
 let phase = 0, workMinutes = 15, seconds = 300, until = 0;
+const cloudURL = 'https://jaheriawojsbpboxmzdp.supabase.co';
+const cloudKey = 'sb_publishable_CztGgCncpIIJLYDIWG96qQ_PI9rSuBT';
+const sessionKey = key + ':account';
+const initialState = () => ({items:[], seen:state.seen, visits:[], reviews:{}, next:null});
+const readLocal = (name, fallback) => {
+ try { return JSON.parse(localStorage.getItem(name)) ?? fallback; }
+ catch { return fallback; }
+};
+let account = readLocal(sessionKey,null);
+let pending = {};
+let baseline = {};
+let syncTimer;
+let syncing = false;
+let syncMessage = '';
+let authBusy = false;
+const syncDialog = document.querySelector('#syncDialog');
+const syncForm = document.querySelector('#syncForm');
+const accountKey = () => key + ':cloud:' + account.user.id;
+
+function agendaRecords() {
+ return Object.fromEntries([
+  ...state.items.map(item => ['item:'+item.id,item]),
+  ...Object.entries(state.reviews).map(([week,answers]) => ['review:'+week,{answers}]),
+  ['next',{value:state.next}]
+ ]);
+}
+function loadAccount() {
+ const stored = readLocal(accountKey(),{});
+ state = {...initialState(),...stored.state};
+ pending = stored.pending || {};
+ baseline = structuredClone(agendaRecords());
+}
+if (account) loadAccount();
+
+function paintSync() {
+ const importButton = document.querySelector('#importLocal');
+ document.querySelector('#syncStatus').textContent = syncMessage;
+ syncForm.hidden = Boolean(account);
+ document.querySelector('#syncAccount').hidden = !account;
+ document.querySelector('#accountEmail').textContent = account?.user.email || '';
+ document.querySelector('#syncButton').textContent = account ? (syncing?'Sincronizando…':Object.keys(pending).length?'Cambios pendientes':'Sincronización') : 'Conectar agenda';
+ importButton.hidden = !account || !readLocal(key,{}).items?.length || Boolean(account && readLocal(accountKey()+':imported',false));
+}
+function persistAccount() {
+ try { localStorage.setItem(accountKey(),JSON.stringify({state,pending})); }
+ catch { storageError = true; }
+}
+function queueChanges() {
+ const current = agendaRecords();
+ for (const id of new Set([...Object.keys(current),...Object.keys(baseline)])) {
+  if (JSON.stringify(current[id]) !== JSON.stringify(baseline[id])) pending[id] = {payload:current[id] ?? null};
+ }
+ baseline = structuredClone(current);
+ persistAccount();
+ clearTimeout(syncTimer);
+ syncTimer = setTimeout(syncAgenda,250);
+ paintSync();
+}
+async function cloudRequest(path, {body, token, prefer} = {}) {
+ const headers = {apikey:cloudKey};
+ if (body !== undefined) headers['Content-Type'] = 'application/json';
+ if (token) headers.Authorization = 'Bearer '+token;
+ if (prefer) headers.Prefer = prefer;
+ const response = await fetch(cloudURL+path,{
+  method:body === undefined?'GET':'POST',
+  headers,
+  body:body === undefined?undefined:JSON.stringify(body),
+  signal:AbortSignal.timeout(15000)
+ });
+ if (!response.ok) {
+  const details = await response.json().catch(()=>({}));
+  const error = new Error(details.msg || details.message || 'Servicio no disponible');
+  error.status = response.status;
+  error.code = details.error_code;
+  throw error;
+ }
+ return response.status === 204 ? null : response.json().catch(()=>null);
+}
+function keepSession(session) {
+ account = {...session, expires_at:session.expires_at || Math.floor(Date.now()/1000)+session.expires_in};
+ localStorage.setItem(sessionKey,JSON.stringify(account));
+}
+async function tokenForAgenda() {
+ if (account.expires_at * 1000 > Date.now()+60000) return account.access_token;
+ const stored = readLocal(sessionKey,null);
+ if (stored?.user.id === account.user.id && stored.expires_at * 1000 > Date.now()+60000) {
+  account = stored;
+  return account.access_token;
+ }
+ const fresh = await cloudRequest('/auth/v1/token?grant_type=refresh_token',{body:{refresh_token:account.refresh_token}});
+ keepSession(fresh);
+ return account.access_token;
+}
+const entriesPath = '/rest/v1/agenda_entries';
+async function syncAgenda() {
+ if (!account || syncing || authBusy) return;
+ syncing = true;
+ paintSync();
+ try {
+  const token = await tokenForAgenda();
+  const outgoing = Object.entries(pending);
+  for (let index = 0; index < outgoing.length; index += 50) {
+   const batch = outgoing.slice(index,index+50);
+   await cloudRequest(entriesPath+'?on_conflict=user_id,entry_id',{
+    token, prefer:'resolution=merge-duplicates,return=minimal',
+    body:batch.map(([entry_id,change])=>({user_id:account.user.id,entry_id,payload:change.payload}))
+   });
+   for (const [id,change] of batch) if (pending[id] === change) delete pending[id];
+   persistAccount();
+  }
+  const remote = {};
+  for (let offset = 0; ; offset += 200) {
+   const rows = await cloudRequest(entriesPath+'?select=entry_id,payload&order=entry_id&limit=200&offset='+offset,{token});
+   for (const row of rows) remote[row.entry_id] = row.payload;
+   if (rows.length < 200) break;
+  }
+  for (const [id,change] of Object.entries(pending)) remote[id] = change.payload;
+  const previous = JSON.stringify(agendaRecords());
+  const values = Object.entries(remote).filter(([,payload])=>payload !== null);
+  const localOrder = new Map(state.items.map((item,index)=>[item.id,index]));
+  state.items = values.filter(([id])=>id.startsWith('item:')).map(([,item])=>item)
+   .sort((a,b)=>(localOrder.get(a.id) ?? Infinity)-(localOrder.get(b.id) ?? Infinity));
+  state.reviews = Object.fromEntries(values.filter(([id])=>id.startsWith('review:')).map(([id,value])=>[id.slice(7),value.answers]));
+  state.next = remote.next?.value ?? null;
+  baseline = structuredClone(agendaRecords());
+  persistAccount();
+  syncMessage = Object.keys(pending).length?'Cambios pendientes de subir.':'Agenda sincronizada.';
+  if (previous !== JSON.stringify(agendaRecords()) && !['INPUT','TEXTAREA'].includes(document.activeElement?.tagName)) render();
+ } catch (error) {
+  syncMessage = error.status === 400 || error.status === 401
+   ? 'La sesión ya no es válida. Vuelve a entrar para sincronizar.'
+   : 'No se pudo sincronizar. Puedes volver a intentarlo sin perder los cambios guardados aquí.';
+ } finally {
+  syncing = false;
+  paintSync();
+ }
+}
+syncForm.addEventListener('submit',async event=>{
+ event.preventDefault();
+ event.stopPropagation();
+ if (authBusy) return;
+ const credentials = Object.fromEntries(new FormData(syncForm));
+ const signup = event.submitter?.value === 'signup';
+ authBusy = true;
+ syncMessage = signup?'Creando cuenta…':'Iniciando sesión…';
+ paintSync();
+ try {
+  const path = signup?'/auth/v1/signup':'/auth/v1/token?grant_type=password';
+  const session = await cloudRequest(path,{body:credentials});
+  syncForm.elements.password.value = '';
+  if (session?.access_token) {
+   keepSession(session);
+   loadAccount();
+   render();
+   syncMessage = 'Cuenta conectada.';
+  } else {
+   syncMessage = 'Revisa tu correo y confirma la cuenta. Después vuelve aquí y pulsa «Entrar».';
+  }
+ } catch (error) {
+  syncMessage = error.code === 'email_not_confirmed'?'Confirma primero tu cuenta desde el correo.'
+   : error.status === 429?'Espera unos minutos antes de volver a intentarlo.'
+   : error.status >= 400 && error.status < 500 ? 'Comprueba el correo y la contraseña. Usa al menos 8 caracteres.'
+   : 'No se pudo conectar. Inténtalo de nuevo.';
+ } finally {
+  authBusy = false;
+  paintSync();
+  if (account) syncAgenda();
+ }
+});
+document.querySelector('#syncButton').onclick = () => {
+ paintSync();
+ syncDialog.showModal();
+ if (account) syncAgenda();
+};
+document.querySelector('#syncNow').onclick = syncAgenda;
+document.querySelector('#importLocal').onclick = async () => {
+ if (!account || authBusy || syncing) return;
+ const local = readLocal(key,{});
+ const rows = [
+  ...(local.items || []).map(item=>({entry_id:'item:'+item.id,payload:item})),
+  ...Object.entries(local.reviews || {}).map(([week,answers])=>({entry_id:'review:'+week,payload:{answers}})),
+  ...(local.next?[{entry_id:'next',payload:{value:local.next}}]:[])
+ ];
+ if (!rows.length) return;
+ authBusy = true;
+ try {
+  const token = await tokenForAgenda();
+  for (let index=0;index<rows.length;index+=50) {
+   await cloudRequest(entriesPath+'?on_conflict=user_id,entry_id',{
+    token,prefer:'resolution=ignore-duplicates,return=minimal',body:rows.slice(index,index+50).map(row=>({...row,user_id:account.user.id}))
+   });
+  }
+  localStorage.setItem(accountKey()+':imported','true');
+  syncMessage = 'Entradas de este navegador importadas.';
+ } catch {
+  syncMessage = 'No se completó la importación. Puedes repetirla sin duplicar entradas.';
+ } finally {
+  authBusy = false;
+  paintSync();
+  syncAgenda();
+ }
+};
+document.querySelector('#disconnectAgenda').onclick = () => {
+ if (!account || authBusy || syncing) {
+  syncMessage = 'Espera a que termine la operación en curso.';
+  paintSync();
+  return;
+ }
+ localStorage.removeItem(sessionKey);
+ account = null;
+ pending = {};
+ state = {...initialState(),...readLocal(key,{})};
+ syncMessage = 'Sesión cerrada en este navegador.';
+ render();
+ paintSync();
+};
+window.addEventListener('focus',syncAgenda);
+window.addEventListener('online',syncAgenda);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden) syncAgenda();});
+setInterval(()=>{if(!document.hidden) syncAgenda();},20000);
+
 function save() {
+ if (account) { queueChanges(); return; }
  try { localStorage.setItem(key, JSON.stringify(state)); }
  catch { storageError = true; }
 }
@@ -245,7 +482,7 @@ function render() {
   else node.removeAttribute('aria-current');
  });
  const warning = storageError ? '<p role="alert">El navegador no ha podido guardar la agenda. Los cambios pueden perderse al cerrar.</p>' : '';
- app.innerHTML = warning + (view==='today'?todayHTML():view==='week'?weekHTML():'<h1>Ayuda</h1><section class="card"><h2>Aprende a usar tu agenda</h2>'+button('Abrir tutorial','guide','','primary')+'<p>Para llevar una fecha a Calendario de Apple, pulsa «Añadir al Calendario» en el deber, examen o proyecto y abre el archivo descargado. Se importa como evento de día completo. Si cambias la fecha en la agenda, actualízala también en Calendario.</p><p>Tus datos se guardan en este navegador y dispositivo. Si borras sus datos, se borrará la agenda.</p><p>Durante la primera semana puedes revisar la agenda con un adulto. La segunda, prueba a revisarla tú y enseñar lo que dejaste preparado.</p></section>');
+ app.innerHTML = warning + (view==='today'?todayHTML():view==='week'?weekHTML():'<h1>Ayuda</h1><section class="card"><h2>Aprende a usar tu agenda</h2>'+button('Abrir tutorial','guide','','primary')+'<p>Para llevar una fecha a Calendario de Apple, pulsa «Añadir al Calendario» en el deber, examen o proyecto y abre el archivo descargado. Se importa como evento de día completo. Si cambias la fecha en la agenda, actualízala también en Calendario.</p><p>Conecta la agenda con la misma cuenta en todos tus dispositivos. Para recuperar las entradas antiguas, entra desde el navegador donde las creaste y pulsa «Importar entradas de este navegador». Si usas la agenda sin cuenta, sus datos se guardan en ese navegador.</p><p>Durante la primera semana puedes revisar la agenda con un adulto. La segunda, prueba a revisarla tú y enseñar lo que dejaste preparado.</p></section>');
  paintTimer();
 }
 function stepRow(step = {}) {
@@ -390,6 +627,8 @@ document.addEventListener('click',event=>{
 });
 if(!state.visits.includes(dateKey())) {state.visits.push(dateKey());save();}
 render();
+paintSync();
+if (account) syncAgenda();
 if(!state.seen) showGuide();
 </script>
 </body>
